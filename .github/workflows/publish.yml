@@ -3,7 +3,7 @@ name: Publish v0.1.0
 on:
   push:
     branches: [main]
-    paths: [.github/workflows/publish.yml]
+    paths: [.github/workflows/publish.yml, Dockerfile]
   workflow_dispatch:
 
 permissions: {}
