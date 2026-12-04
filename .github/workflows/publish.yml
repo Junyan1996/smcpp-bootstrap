@@ -1,0 +1,71 @@
+name: Publish v0.1.0
+
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/publish.yml]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: publish-smcpp-bootstrap-v0.1.0
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Verify and publish the Linux release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          archive=smcpp-bootstrap-0.1.0-linux-x86_64.tar.gz
+          cd downloads
+          sha256sum --check "$archive.sha256"
+          tar -xzf "$archive" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/smcpp-bootstrap" --version | grep -Fx 'smcpp-bootstrap 0.1.0'
+          if gh release view v0.1.0 >/dev/null 2>&1; then
+            assets=$(gh release view v0.1.0 --json assets --jq '.assets[].name')
+            for file in "$archive" "$archive.sha256"; do
+              if ! grep -Fxq "$file" <<<"$assets"; then
+                gh release upload v0.1.0 "$file"
+              fi
+            done
+          else
+            gh release create v0.1.0 "$archive" "$archive.sha256" \
+              --target "$GITHUB_SHA" --title 'SMC++ Bootstrap v0.1.0' \
+              --notes 'Supports whole-chromosome (-chr) and fixed-length segment (-seg) bootstrap through Ne and split-time plots. The Linux x86-64 archive requires glibc 2.28 or newer and an installed SMC++ executable. Use the GHCR image for a container with SMC++ included.'
+          fi
+
+  container:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Build and verify the image
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          image="${IMAGE,,}:0.1.0"
+          docker build --platform linux/amd64 --tag "$image" .
+          docker run --rm "$image" --version | grep -Fx 'smcpp-bootstrap 0.1.0'
+          docker run --rm --entrypoint /usr/local/bin/smc++ "$image" --help >/dev/null
+          docker run --rm --entrypoint gzip "$image" --version >/dev/null
+      - name: Publish to GitHub Container Registry
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ACTOR: ${{ github.actor }}
+          IMAGE: ghcr.io/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io --username "$ACTOR" --password-stdin
+          docker push "${IMAGE,,}:0.1.0"
